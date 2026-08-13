@@ -34,6 +34,23 @@ def test_thousands_commas_normalized():
     assert ok
 
 
+def test_spelled_number_is_now_checked():
+    """The Aug-12 hole: 'six' is grounded (events=6) and must validate; a wrong
+    spelled number ('seven') must be caught just like a wrong digit."""
+    sheet = {"6", "23:10"}  # AttachRolePolicy: events 6, at 23:10
+    ok, _ = validator.check(
+        "It added another event, making it six in total at 23:10.",
+        sheet, [], quiet=False,
+    )
+    assert ok
+    ok, problems = validator.check(
+        "It added another event, making it seven in total at 23:10.",
+        sheet, [], quiet=False,
+    )
+    assert not ok
+    assert any("unsourced" in p for p in problems)
+
+
 def test_promised_thread_must_be_referenced():
     promised = [FakeThread(title="Duration on nightly-batch", topic="metric:batch:duration")]
     # body ignores the promised thread entirely -> loop not closed

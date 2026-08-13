@@ -44,13 +44,26 @@ _NUM_RE = re.compile(
 )
 
 
+# Cardinal number-words are counts too, and a spelled-out "six" would otherwise
+# slip the digit gate (see DECISIONS.md — the spelled-number edge). We normalize
+# CARDINALS only; ordinals ("second", "third") are narrative sequence, not sheet
+# values, so mapping them would wrongly flag "its third day". The edge doesn't
+# vanish — it moves to spelled numbers above ten ("twenty").
+_WORD_NUM = {
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+    "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+}
+_WORD_RE = re.compile(r"\b(" + "|".join(_WORD_NUM) + r")\b")
+
+
 def numeric_cores(text: str) -> set[str]:
     """Every measured numeric token in `text`, normalized.
 
     One tokenizer shared by fact-sheet building and draft-checking, so what is
     allowed and what is checked can never drift. Commas dropped; trailing decimal
     zeros dropped ("12.0" == "12", "$41.30" == "$41.3"); `$`, `%`, and `:` are
-    preserved so unit and time distinctions survive.
+    preserved so unit and time distinctions survive; spelled cardinals one–ten are
+    normalized to digits so "six" is checked exactly like "6".
     """
     out: set[str] = set()
     for m in _NUM_RE.finditer(text):
@@ -63,6 +76,8 @@ def numeric_cores(text: str) -> set[str]:
             core = core.rstrip("0").rstrip(".")
         if core:
             out.add(prefix + core + suffix)
+    for m in _WORD_RE.finditer(text.lower()):
+        out.add(_WORD_NUM[m.group(1)])
     return out
 
 

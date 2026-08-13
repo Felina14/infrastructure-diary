@@ -40,3 +40,17 @@ def test_decimal_and_comma_normalization():
 def test_full_sentence_audit():
     got = numeric_cores("at 14:12, up 87%, $41.30, p99 of 812 ms, 3-week baseline 240 ms")
     assert got == {"14:12", "87%", "$41.3", "812", "240"}
+
+
+def test_spelled_cardinals_normalize_to_digits():
+    assert numeric_cores("making it six in total") == {"6"}
+    assert numeric_cores("had nine events") == {"9"}
+    assert numeric_cores("four events at 12:50") == {"4", "12:50"}
+
+
+def test_ordinals_and_word_substrings_do_not_map():
+    # ordinals are narrative sequence, not sheet values
+    assert numeric_cores("now on its second day") == set()
+    assert numeric_cores("its third day") == set()
+    # whole-word only: no false hits inside longer words
+    assert numeric_cores("tension in the oneshot someone weight") == set()

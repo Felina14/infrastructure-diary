@@ -110,26 +110,31 @@ def actors_in(facts: list[Fact]) -> set[str]:
 
 class CannedNarrator:
     """Returns a previously-approved body verbatim, so a frozen day reproduces
-    exactly while the deterministic detect/threads stages replay around it."""
+    exactly while the deterministic detect/threads stages replay around it. Carries
+    the original token count forward so a frozen day keeps its real generation cost
+    (a canned day makes no LLM call of its own)."""
 
     name = "canned"
 
-    def __init__(self, body: str):
+    def __init__(self, body: str, tokens: int | None = None):
         self.body = body
-        self.last_usage: dict = {}
+        self.last_usage: dict = (
+            {"input_tokens": tokens, "output_tokens": 0} if tokens else {}
+        )
 
     def generate(self, **_) -> str:
         return self.body
 
 
-def _load_stored_bodies(root: str) -> dict[str, str]:
+def _load_stored(root: str) -> dict[str, dict]:
+    """Load {date: {body, tokens}} for frozen replay."""
     import glob
     import json as _json
 
-    out: dict[str, str] = {}
+    out: dict[str, dict] = {}
     for f in glob.glob(os.path.join(root, "entries", "*.json")):
         d = _json.load(open(f))
-        out[d["date"]] = d["body"]
+        out[d["date"]] = {"body": d["body"], "tokens": d.get("tokens")}
     return out
 
 
@@ -153,7 +158,7 @@ def main() -> None:
     days, today, regen = _parse_args()
     # freeze mode: reuse approved bodies for days NOT in --regen (loaded before we
     # clear the store). Empty regen set = regenerate everything.
-    frozen_bodies = _load_stored_bodies(ROOT) if regen else {}
+    frozen = _load_stored(ROOT) if regen else {}
 
     config = Config.from_env()
     config.enable_cost = False  # see module docstring
@@ -206,9 +211,14 @@ def main() -> None:
             kinds[f.kind] = kinds.get(f.kind, 0) + 1
         sheet = ", ".join(f"{k}×{v}" for k, v in kinds.items()) or "nothing"
 
-        # freeze: a day not slated for regen reuses its approved body verbatim.
-        frozen = bool(regen) and day_str not in regen and day_str in frozen_bodies
-        backend = CannedNarrator(frozen_bodies[day_str]) if frozen else narrator
+        # freeze: a day not slated for regen reuses its approved body verbatim,
+        # carrying its original token count forward so its cost is preserved.
+        is_frozen = bool(regen) and day_str not in regen and day_str in frozen
+        backend = (
+            CannedNarrator(frozen[day_str]["body"], frozen[day_str]["tokens"])
+            if is_frozen
+            else narrator
+        )
 
         result = run(
             facts,
@@ -221,7 +231,7 @@ def main() -> None:
         )
         e = result.entry
 
-        tag = "  [frozen]" if frozen else ("  [regen]" if regen else "")
+        tag = "  [frozen]" if is_frozen else ("  [regen]" if regen else "")
         print("=" * 64)
         print(f"{day}   fact sheet: {sheet}  →  selected {len(result.selected)}"
               f"{tag}{'  [QUIET]' if e.quiet else ''}"

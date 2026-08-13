@@ -120,6 +120,19 @@ Running log of engineering decisions and what bit me. Referenced by the article'
   claims made without them; you also have to stop the model from copying the very
   examples you taught it with. See `narrator/validator.py` gate 4.
 
+- **Spelled-out numbers were the next edge — now normalized.** The digit gate saw
+  "6" but not "six", so a narrator that wrote "making it six in total" slipped a
+  numeric claim past validation (it happened to be true — the sheet said 6 — but
+  it wasn't *checked*). `numeric_cores` now normalizes spelled cardinals one–ten
+  to digits, so "six" is validated exactly like "6" (and a wrong "seven" is
+  caught). Deliberately **cardinals only** — ordinals like "second"/"third" are
+  narrative sequence ("its third day"), not sheet values, so mapping them would
+  wrongly flag honest continuity prose. The edge doesn't vanish, it *moves*:
+  spelled numbers above ten ("twenty-three") still evade the gate. That is the
+  article's third honesty beat, stated honestly — numbers verbatim → shingle gate
+  → spelled cardinals normalized → and the tail of large spelled numbers remains
+  the open edge. See `models.numeric_cores` and `tests/test_tokenizer.py`.
+
 ## Bedrock / the narrator model
 
 - **Narrator is Amazon Nova, called through the Bedrock Converse API — not a
