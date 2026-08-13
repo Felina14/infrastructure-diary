@@ -108,8 +108,52 @@ def actors_in(facts: list[Fact]) -> set[str]:
     return seen
 
 
+class CannedNarrator:
+    """Returns a previously-approved body verbatim, so a frozen day reproduces
+    exactly while the deterministic detect/threads stages replay around it."""
+
+    name = "canned"
+
+    def __init__(self, body: str):
+        self.body = body
+        self.last_usage: dict = {}
+
+    def generate(self, **_) -> str:
+        return self.body
+
+
+def _load_stored_bodies(root: str) -> dict[str, str]:
+    import glob
+    import json as _json
+
+    out: dict[str, str] = {}
+    for f in glob.glob(os.path.join(root, "entries", "*.json")):
+        d = _json.load(open(f))
+        out[d["date"]] = d["body"]
+    return out
+
+
+def _parse_args() -> tuple[int, "_dt.datetime", set[str]]:
+    days, end, regen = 7, None, set()
+    for a in sys.argv[1:]:
+        if a.isdigit():
+            days = int(a)
+        elif a.startswith("--end="):
+            end = _dt.datetime.combine(
+                _dt.date.fromisoformat(a.split("=", 1)[1]),
+                _dt.time(23, 59, 59),
+                tzinfo=_dt.timezone.utc,
+            )
+        elif a.startswith("--regen="):
+            regen = {s for s in a.split("=", 1)[1].split(",") if s}
+    return days, end or _dt.datetime.now(_dt.timezone.utc), regen
+
+
 def main() -> None:
-    days = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 7
+    days, today, regen = _parse_args()
+    # freeze mode: reuse approved bodies for days NOT in --regen (loaded before we
+    # clear the store). Empty regen set = regenerate everything.
+    frozen_bodies = _load_stored_bodies(ROOT) if regen else {}
 
     config = Config.from_env()
     config.enable_cost = False  # see module docstring
@@ -137,20 +181,21 @@ def main() -> None:
         print("No Lambda Duration metrics found in this region "
               "(metric anomalies will be empty; alarms + deploys still scanned).\n")
 
+    if regen:
+        print(f"Freeze mode: regenerating {sorted(regen)} with Nova; "
+              f"reusing approved bodies for the rest.\n")
+
     if os.path.isdir(ROOT):
         shutil.rmtree(ROOT)
     store = LocalStore(ROOT)
     narrator = NovaNarrator()
 
-    today = _dt.datetime.now(_dt.timezone.utc)
     for offset in range(days - 1, -1, -1):
         day = (today - _dt.timedelta(days=offset)).date()
-        if offset == 0:
-            now_dt = today  # partial current day
-        else:
-            now_dt = _dt.datetime.combine(
-                day, _dt.time(23, 59, 59), tzinfo=_dt.timezone.utc
-            )
+        day_str = day.isoformat()
+        now_dt = today if offset == 0 else _dt.datetime.combine(
+            day, _dt.time(23, 59, 59), tzinfo=_dt.timezone.utc
+        )
 
         # seed novelty from principals seen on PRIOR days, then record today's.
         known = store.load_known_actors()
@@ -161,20 +206,25 @@ def main() -> None:
             kinds[f.kind] = kinds.get(f.kind, 0) + 1
         sheet = ", ".join(f"{k}×{v}" for k, v in kinds.items()) or "nothing"
 
+        # freeze: a day not slated for regen reuses its approved body verbatim.
+        frozen = bool(regen) and day_str not in regen and day_str in frozen_bodies
+        backend = CannedNarrator(frozen_bodies[day_str]) if frozen else narrator
+
         result = run(
             facts,
             store=store,
             config=config,
-            narrator_backend=narrator,
+            narrator_backend=backend,
             now=day,
             delivery=None,
             diarybook_enabled=False,
         )
         e = result.entry
 
+        tag = "  [frozen]" if frozen else ("  [regen]" if regen else "")
         print("=" * 64)
         print(f"{day}   fact sheet: {sheet}  →  selected {len(result.selected)}"
-              f"{'  [QUIET]' if e.quiet else ''}"
+              f"{tag}{'  [QUIET]' if e.quiet else ''}"
               f"{'  [fallback]' if e.used_fallback else ''}")
         print("-" * 64)
         print(e.body)

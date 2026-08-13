@@ -13,7 +13,7 @@ from typing import Any, Optional
 from ..config import Config
 from ..models import Entry, ScoredFact, Thread
 from . import validator
-from .persona import SYSTEM_CONTRACT, build_prompt
+from .persona import EXEMPLARS, SYSTEM_CONTRACT, build_prompt
 from .template import TemplateNarrator
 
 
@@ -70,6 +70,7 @@ def compose_entry(
             promised,
             quiet,
             quiet_max_sentences=config.quiet_max_sentences,
+            exemplars=EXEMPLARS,
         )
         if ok:
             tokens = _tokens(backend)

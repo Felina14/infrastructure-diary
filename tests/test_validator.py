@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from diary.narrator import validator
+from diary.narrator.persona import EXEMPLAR_QUIET, EXEMPLARS
 
 
 @dataclass
@@ -70,6 +71,36 @@ def test_promise_not_closed_by_incidental_word_collision():
     # genuinely referencing the deploy (lambda + deploy + checkout) closes it
     ok, _ = validator.check(
         "The lambda deploy to checkout looks fine now.", set(), promised, quiet=False
+    )
+    assert ok
+
+
+def test_parroting_an_exemplar_is_rejected():
+    """A copied exemplar asserts facts not on the sheet AND has no numbers to
+    catch it — so the shingle gate must reject it structurally."""
+    # verbatim copy of the quiet exemplar
+    ok, problems = validator.check(
+        EXEMPLAR_QUIET, set(), [], quiet=True, exemplars=EXEMPLARS
+    )
+    assert not ok
+    assert any("parrots a persona exemplar" in p for p in problems)
+
+    # the old real-account parrot that started this: 6+ shared words with an
+    # exemplar would be caught; a genuinely different quiet line passes
+    ok, _ = validator.check(
+        "Quiet day. Nothing crossed the bar.", set(), [], quiet=True, exemplars=EXEMPLARS
+    )
+    assert ok
+
+
+def test_short_shared_phrases_do_not_trip_the_gate():
+    # "I'll keep an eye on it" and other <6-word idioms must remain usable
+    ok, _ = validator.check(
+        "The deploy landed at 09:00. I'll keep an eye on it.",
+        {"09:00"},
+        [],
+        quiet=False,
+        exemplars=EXEMPLARS,
     )
     assert ok
 

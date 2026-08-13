@@ -105,6 +105,21 @@ Running log of engineering decisions and what bit me. Referenced by the article'
   the title has them), shared by both the set-side (did we promise X?) and the
   check-side (did we close X?) so they can't disagree. `models.references`.
 
+- **The numeric gate wasn't enough — prose can lie without numbers.** A real
+  quiet-day entry came back as the persona's quiet *exemplar*, copied word for
+  word: "Nothing much today. The batch ran, the bill held steady, and nobody
+  touched anything they shouldn't have." It sailed through the numbers-verbatim
+  gate because it contains zero numbers — and it asserted facts (a batch, the
+  bill, "nobody touched anything") that were never on the sheet. Two structural
+  fixes: (1) the exemplars now describe a deliberately *different* account (an
+  image-resize queue, a staging stack), so a parrot is visibly false against any
+  real sheet; (2) a shingle gate rejects any draft that shares a 6+ word run with
+  an exemplar (`validator._shingles`). Plus a prompt rule: on a quiet day, say
+  only that nothing crossed the bar — do not invent reassuring nothings. The
+  lesson for the article: an honesty gate that only checks numbers is blind to
+  claims made without them; you also have to stop the model from copying the very
+  examples you taught it with. See `narrator/validator.py` gate 4.
+
 ## Bedrock / the narrator model
 
 - **Narrator is Amazon Nova, called through the Bedrock Converse API — not a
