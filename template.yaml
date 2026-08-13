@@ -1,0 +1,140 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  The Infrastructure Diary — a nightly agent that reads the day's telemetry and
+  writes the account's diary entry (first person, selective, with memory).
+
+Parameters:
+  ScheduleExpression:
+    Type: String
+    Default: "cron(30 5 * * ? *)"   # 05:30 UTC nightly
+    Description: When the diary is written.
+  BedrockModelId:
+    Type: String
+    Default: "us.amazon.nova-lite-v1:0"
+    Description: >
+      Bedrock model id for the narrator (Amazon Nova via the Converse API). The
+      "us." prefix is a cross-region inference profile — deploy in a US region and
+      enable Nova model access. Alternatives: us.amazon.nova-micro-v1:0,
+      us.amazon.nova-pro-v1:0.
+  DiarySender:
+    Type: String
+    Default: ""
+    Description: SES-verified From address (blank disables email).
+  DiaryRecipient:
+    Type: String
+    Default: ""
+    Description: Where the entry is delivered.
+  SlackWebhookUrl:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional Slack incoming-webhook URL.
+  MetricSpecsJson:
+    Type: String
+    Default: "[]"
+    Description: JSON array of MetricSpec objects (the watched metrics).
+  NarratorTemperature:
+    Type: String
+    Default: "0.2"
+    Description: Low by design (Nova honors it). Blank to omit.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref DiarySender, ""]]
+
+Globals:
+  Function:
+    Timeout: 120
+    MemorySize: 256
+    Runtime: python3.12
+
+Resources:
+
+  DiaryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  DiaryBookBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  DiaryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: diary.handler.lambda_handler
+      Environment:
+        Variables:
+          DIARY_TABLE: !Ref DiaryTable
+          DIARY_BUCKET: !Ref DiaryBookBucket
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          DIARY_SENDER: !Ref DiarySender
+          DIARY_RECIPIENT: !Ref DiaryRecipient
+          SLACK_WEBHOOK_URL: !Ref SlackWebhookUrl
+          DIARY_METRIC_SPECS: !Ref MetricSpecsJson
+          NARRATOR_TEMPERATURE: !Ref NarratorTemperature
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DiaryTable
+        - S3CrudPolicy:
+            BucketName: !Ref DiaryBookBucket
+        - Statement:
+            - Sid: ReadTelemetry
+              Effect: Allow
+              Action:
+                - cloudwatch:GetMetricData
+                - cloudwatch:DescribeAlarmHistory
+                - cloudtrail:LookupEvents
+                - ce:GetCostAndUsage
+              Resource: "*"
+            - Sid: InvokeNarrator
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+                - bedrock:Converse
+                - bedrock:ConverseStream
+              # A "us." Nova inference profile fans out to the foundation model in
+              # several US regions, so both the profile and cross-region
+              # foundation-model ARNs must be allowed.
+              Resource:
+                - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*"
+                - "arn:aws:bedrock:*::foundation-model/amazon.nova-*"
+        - !If
+          - HasEmail
+          - Statement:
+              - Sid: SendDiary
+                Effect: Allow
+                Action: ses:SendEmail
+                Resource: "*"
+          - !Ref AWS::NoValue
+      Events:
+        Nightly:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref ScheduleExpression
+
+Outputs:
+  FunctionName:
+    Value: !Ref DiaryFunction
+  DiaryTableName:
+    Value: !Ref DiaryTable
+  DiaryBookBucket:
+    Value: !Ref DiaryBookBucket
+    Description: The diary-book page is written to this bucket (index.html).

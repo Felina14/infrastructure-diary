@@ -1,0 +1,2 @@
+# Runtime dependencies for the Lambda.
+# boto3 is provided by the Lambda runtime; the diary needs nothing else.
